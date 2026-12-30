@@ -3,8 +3,9 @@
 
 namespace Age::Core
 {
-void move_along_path(Transform &transform, PathFollower &path_follower)
+void move_along_path(TransformRef &transform_ref, PathFollower &path_follower)
 {
+    Transform &transform{transform_ref.transform()};
     Math::Vector3 offset_to_target{path_follower.target_position - transform.position};
 
     if (Math::length(offset_to_target) <= path_follower.target_min_distance)

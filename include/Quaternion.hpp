@@ -6,12 +6,12 @@ namespace Age::Math
 {
 struct Quaternion
 {
-    float w;
-    float x;
-    float y;
-    float z;
+    float w{};
+    float x{};
+    float y{};
+    float z{};
 
-    Quaternion();
+    Quaternion() = default;
     Quaternion(float w, float x, float y, float z);
 };
 

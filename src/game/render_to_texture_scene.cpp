@@ -104,7 +104,7 @@ void RenderToTextureScene::init()
 
     // Light settings
     {
-        auto light_settings_id = Core::create_entity(
+        auto [light_settings_id, _] = Core::create_entity(
             Gfx::LightSettings{
                 .ambient_light_intensity{0.1f, 0.1f, 0.1f, 1.0f},
                 .light_attenuation{1.0f / (25.0f * 25.0f)},
@@ -112,7 +112,7 @@ void RenderToTextureScene::init()
             }
         );
 
-        auto directional_light_id = Core::create_entity(
+        auto [directional_light_id, _2] = Core::create_entity(
             Core::Transform{.position{Math::normalize(Math::Vector3{1.0f, 1.0f, 1.0f})}},
             Gfx::DirectionalLight{.light_intensity{0.8f, 0.8f, 0.8f, 1.0f}}
         );
@@ -141,39 +141,36 @@ void RenderToTextureScene::init()
         material.texture_id = render_pipeline_data.color_texture_id;
         material.sampler_id = linear_sampler_id;
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{
                 .position{-1.0f, 0.0f, -3.0f},
-                .orientation{Math::axis_angle_quaternion(Math::up<Math::Vector3>, Math::radians(20.0f))},
+                .rotation{Math::axis_angle_quaternion(Math::up<Math::Vector3>, Math::radians(20.0f))},
                 .scale = Math::Vector3{16.0f, 9.0f, 1.0f} / 5.0f
             },
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{Gfx::PLANE_MESH_ID},
             Gfx::Renderer{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
+
+    auto [unlit_shader_id, _] = Gfx::create_shader<Gfx::UnlitShader>(
+        {{Gfx::OGL::ShaderType::VERTEX, "shaders/unlit.vert"}, {Gfx::OGL::ShaderType::FRAGMENT, "shaders/unlit.frag"}}
+    );
+
+    auto [unlit_material_id, _2] = Gfx::create_material<Gfx::UnlitMaterial>(unlit_shader_id);
 
     // Cube
     {
-        auto [shader_id, _1] = Gfx::create_shader<Gfx::UnlitShader>(
-            {{Gfx::OGL::ShaderType::VERTEX, "shaders/unlit.vert"},
-             {Gfx::OGL::ShaderType::FRAGMENT, "shaders/unlit.frag"}}
-        );
-
-        auto [material_id, _2] = Gfx::create_material<Gfx::UnlitMaterial>(shader_id);
-
-        auto id = Core::create_entity(
-            Core::Transform{.scale{1.0f, 1.0f, 1.0f}},
-            Gfx::LocalToWorldMatrix{},
-            Gfx::MaterialRef{material_id},
+        auto [id, cmpts] = Core::create_entity(
+            Core::Transform{.position{0.0f, 0.0f, 0.0f}},
+            Gfx::MaterialRef{unlit_material_id},
             Gfx::MeshRef{Gfx::CUBE_MESH_ID},
             Gfx::Renderer{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 }
 
@@ -195,6 +192,7 @@ void RenderToTextureScene::update()
     using Core::process_components;
 
     process_components(control_game_via_keyboard);
+    process_components(control_transform_via_keyboard);
     process_components(Gfx::update_spherical_camera_via_input);
     process_components(Gfx::calc_spherical_camera_view_matrix);
 
@@ -215,7 +213,7 @@ void RenderToTextureScene::render()
     Core::fill_with_entity_components(cameras);
 
     std::sort(cameras.begin(), cameras.end(), [](const auto &camera1, const auto &camera2) {
-        return Utils::get_ref<Gfx::CameraStackOrder>(camera1) < Utils::get_ref<Gfx::CameraStackOrder>(camera2);
+        return *std::get<const Gfx::CameraStackOrder *>(camera1) < *std::get<const Gfx::CameraStackOrder *>(camera2);
     });
 
     auto &pipeline_data = get_global<RenderPipelineData>();
@@ -239,14 +237,14 @@ void RenderToTextureScene::render()
 
         auto dc_key_it = draw_call_keys.cbegin();
         auto dc_key_end = draw_call_keys.cend();
-        dc_key_it = Gfx::execute_draw_calls<Core::Less>(
-            Gfx::DrawQueue::max_opaque, dc_key_it, dc_key_end, wv_matrix, projection_buffer
+        dc_key_it = Gfx::execute_draw_calls(
+            Core::Less{}, Gfx::DrawQueue::max_opaque, dc_key_it, dc_key_end, wv_matrix, projection_buffer
         );
 
         Gfx::copy_framebuffer_to_texture(camera_render_state.framebuffer_id, pipeline_data.color_texture_id);
 
-        Gfx::execute_draw_calls<Core::LessOrEqual>(
-            Gfx::DrawQueue::max, dc_key_it, dc_key_end, wv_matrix, projection_buffer
+        Gfx::execute_draw_calls(
+            Core::LessOrEqual{}, Gfx::DrawQueue::max, dc_key_it, dc_key_end, wv_matrix, projection_buffer
         );
     });
 

@@ -77,7 +77,7 @@ struct Sunlight
     Core::EntityId light_settings_id{};
 };
 
-void update_sunlight(Sunlight &sunlight, Core::Transform &transform, Gfx::DirectionalLight &directional_light)
+void update_sunlight(Sunlight &sunlight, Core::TransformRef &transform_ref, Gfx::DirectionalLight &directional_light)
 {
     sunlight.time += Time::delta_time();
     if (sunlight.time >= sunlight.day_length)
@@ -98,7 +98,7 @@ void update_sunlight(Sunlight &sunlight, Core::Transform &transform, Gfx::Direct
         Math::lerp(intensity_it_1->intensity, intensity_it_2->intensity, segment_normalized_time);
 
     float sun_angle{Math::TAU - Math::TAU * normalized_time - Math::PI * 0.5f};
-    transform.position = {std::cos(sun_angle), std::sin(sun_angle), 0.0f};
+    transform_ref.transform().position = {std::cos(sun_angle), std::sin(sun_angle), 0.0f};
 
     auto &camera_clear = Core::get_entity_component<Gfx::CameraClear>(sunlight.camera_id);
     camera_clear.framebuffer_clear.clear_colors[0] =
@@ -165,7 +165,7 @@ void ValleyScene::init()
     auto ground_mesh_id = next_mesh_id++;
     Gfx::create_mesh<1>(ground_mesh_id, std::function{create_ground_mesh});
 
-    auto [unlit_shader_id, _1] = Gfx::create_shader<Gfx::UnlitShader>(
+    auto [unlit_shader_id, _] = Gfx::create_shader<Gfx::UnlitShader>(
         {{Gfx::OGL::ShaderType::VERTEX, "shaders/unlit.vert"}, {Gfx::OGL::ShaderType::FRAGMENT, "shaders/unlit.frag"}}
     );
 
@@ -265,8 +265,8 @@ void ValleyScene::init()
     };
 
     std::vector<Sunlight::LightIntensity> sunlight_intensities{
-        {0.0f, 3.0f, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f}},
-        {0.2f, 3.0f, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f}},
+        {0.0f, 3.0f, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 0.0f}},
+        {0.2f, 3.0f, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 0.0f}},
         {0.25f,
          5.0f,
          {2.5f, 0.2f, 0.2f, 1.0f},
@@ -287,8 +287,8 @@ void ValleyScene::init()
          {2.5f, 0.2f, 0.2f, 1.0f},
          {0.01f, 0.025f, 0.025f, 1.0f},
          {115 / 255.0f, 215 / 255.0f, 255 / 255.0f, 1.0f}},
-        {0.8f, 3.0f, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f}},
-        {1.0f, 3.0f, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f}}
+        {0.8f, 3.0f, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 0.0f}},
+        {1.0f, 3.0f, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f, 0.0f}}
     };
 
     // Camera
@@ -298,7 +298,7 @@ void ValleyScene::init()
 
         auto projection_buffer = Gfx::create_uniform_buffer<Gfx::ProjectionBlock>();
 
-        camera_id = Core::create_entity(
+        auto [id, _] = Core::create_entity(
             camera,
             Gfx::WorldToViewMatrix{},
             Gfx::ViewToClipMatrix{
@@ -313,18 +313,20 @@ void ValleyScene::init()
             },
             GameKeyboardController{}
         );
+        camera_id = id;
     }
 
     // Light settings
     Core::EntityId light_settings_id;
     {
-        light_settings_id = Core::create_entity(Gfx::LightSettings{.light_attenuation{0.2f}});
+        auto [id, _] = Core::create_entity(Gfx::LightSettings{.light_attenuation{0.2f}});
+        light_settings_id = id;
     }
 
     // Directional light 1
     Core::EntityId directional_light_id;
     {
-        directional_light_id = Core::create_entity(
+        auto [id, _] = Core::create_entity(
             Core::Transform{.position{Math::normalize(Math::Vector3{1.0f, 1.0f, -1.0f})}},
             Gfx::DirectionalLight{},
             Sunlight{
@@ -335,6 +337,7 @@ void ValleyScene::init()
                 .light_settings_id{light_settings_id}
             }
         );
+        directional_light_id = id;
     }
 
     // Point light 1
@@ -342,9 +345,8 @@ void ValleyScene::init()
     {
         auto [material_id, _] = Gfx::create_material<Gfx::UnlitColorMaterial>(unlit_color_shader_id);
 
-        point_light_1_id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{.position{10.0f, 3.0f, 1.0f}, .scale{0.2f}},
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{Gfx::CUBE_MESH_ID},
             Gfx::Renderer{},
@@ -356,8 +358,9 @@ void ValleyScene::init()
                 .repeat_path{true}
             }
         );
+        point_light_1_id = id;
 
-        Gfx::init_renderer(point_light_1_id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 
     // Point light 2
@@ -366,13 +369,12 @@ void ValleyScene::init()
         auto [material_id, material] = Gfx::create_material<Gfx::UnlitColorMaterial>(unlit_color_shader_id);
         material.color = {0.0f, 0.0f, 1.0f};
 
-        point_light_2_id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{
                 .position{-0.600002f, 6.20000f, 0.300000f},
-                .orientation{1.00000f, 0.00000f, 0.00000f, 0.00000f},
+                .rotation{1.00000f, 0.00000f, 0.00000f, 0.00000f},
                 .scale{0.200000f, 0.200000f, 0.200000f}
             },
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{Gfx::CUBE_MESH_ID},
             Gfx::Renderer{},
@@ -384,8 +386,9 @@ void ValleyScene::init()
                 .repeat_path{true}
             }
         );
+        point_light_2_id = id;
 
-        Gfx::init_renderer(point_light_2_id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 
     // Point light 3
@@ -394,13 +397,12 @@ void ValleyScene::init()
         auto [material_id, material] = Gfx::create_material<Gfx::UnlitColorMaterial>(unlit_color_shader_id);
         material.color = {1.0f, 0.0f, 0.0f};
 
-        point_light_3_id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{
                 .position{point_light_path_3[0]},
-                .orientation{1.00000f, 0.00000f, 0.00000f, 0.00000f},
+                .rotation{1.00000f, 0.00000f, 0.00000f, 0.00000f},
                 .scale{0.200000f, 0.200000f, 0.200000f}
             },
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{Gfx::CUBE_MESH_ID},
             Gfx::Renderer{},
@@ -412,8 +414,9 @@ void ValleyScene::init()
                 .repeat_path{true}
             }
         );
+        point_light_3_id = id;
 
-        Gfx::init_renderer(point_light_3_id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 
     auto light_buffer = Gfx::create_uniform_buffer<Gfx::LightBlock>();
@@ -445,17 +448,16 @@ void ValleyScene::init()
 
         material_buffer_writer[0] = {.specular_color{0.0f}, .surface_shininess{0.1f}};
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{
-                .orientation{Math::axis_angle_quaternion({1.0f, 0.0f, 0.0f}, Math::radians(-90.0f))}, .scale{0.2f}
+                .rotation{Math::axis_angle_quaternion({1.0f, 0.0f, 0.0f}, Math::radians(-90.0f))}, .scale{0.2f}
             },
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{ground_mesh_id},
             Gfx::Renderer{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 
     // Cylinder
@@ -470,19 +472,18 @@ void ValleyScene::init()
 
         material_buffer_writer[1] = {.specular_color{0.22f, 0.20f, 0.0f, 1.0f}, .surface_shininess{0.1f}};
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{
                 .position{-0.300010f, 7.40000f, -2.30000f},
-                .orientation{1.00000f, 0.00000f, 0.00000f, 0.00000f},
+                .rotation{1.00000f, 0.00000f, 0.00000f, 0.00000f},
                 .scale{4.00000f, 4.00000f, 4.00000f}
             },
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{mesh_id},
             Gfx::Renderer{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 
     // Cube 1
@@ -495,19 +496,18 @@ void ValleyScene::init()
 
         material_buffer_writer[2] = {.specular_color{0.3f, 0.3f, 0.3f, 1.0f}, .surface_shininess{0.1f}};
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{
                 .position{12.9000f, 3.40000f, 17.6000f},
-                .orientation{0.859259f, -0.268912f, -0.229626f, -0.369666f},
+                .rotation{0.859259f, -0.268912f, -0.229626f, -0.369666f},
                 .scale{4.40000f, 4.40000f, 4.40000f}
             },
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{mesh_id},
             Gfx::Renderer{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 
     // Cube 2
@@ -520,19 +520,18 @@ void ValleyScene::init()
 
         material_buffer_writer[3] = {.specular_color{1.0f}, .surface_shininess{0.1f}};
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{
                 .position{-16.0000f, 7.90000f, -14.2000f},
-                .orientation{0.594317f, -0.573115f, -0.382432f, -0.414812f},
+                .rotation{0.594317f, -0.573115f, -0.382432f, -0.414812f},
                 .scale{4.50000f, 4.40000f, 13.1000f}
             },
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{mesh_id},
             Gfx::Renderer{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 
     material_buffer_writer.apply();
@@ -561,7 +560,8 @@ void ValleyScene::init()
         material.light_buffer_range_id = light_buffer_range_id;
         material.materials_buffer_range_id = materials_buffer_range_id;
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
+            Core::Transform{},
             Gfx::MeshRef{mesh_id},
             Gfx::MaterialRef{material_id},
             Gfx::Renderer{},
@@ -574,7 +574,7 @@ void ValleyScene::init()
             }
         );
 
-        Gfx::init_renderer(id);
+        Gfx::init_renderer(id, cmpts);
     }
 }
 

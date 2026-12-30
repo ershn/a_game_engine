@@ -87,10 +87,10 @@ void update_window_space_camera_matrix(
     projection_uniform_buffer.buffer.update({.view_to_clip_matrix{view_to_clip_matrix.matrix}});
 }
 
-void calc_camera_view_matrix(const Core::Transform &camera_transform, WorldToViewMatrix &view_matrix)
+void calc_camera_view_matrix(const Core::TransformRef &camera_transform_ref, WorldToViewMatrix &view_matrix)
 {
-    view_matrix.matrix = Math::transpose(Math::affine_rotation_matrix(camera_transform.orientation)) *
-                         Math::translation_matrix(-camera_transform.position);
+    view_matrix.matrix = Math::transpose(Math::affine_rotation_matrix(camera_transform_ref.rotation())) *
+                         Math::translation_matrix(-camera_transform_ref.position());
 }
 
 MappedViewport mapped_camera_viewport(const CameraRenderState &camera_render_state)

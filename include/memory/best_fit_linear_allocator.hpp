@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <new>
 #include <vector>
 
 #include "error_handling.hpp"
@@ -32,6 +33,16 @@ class BestFitLinearAllocator
             : storage{new std::byte[capacity * sizeof(T)]}
             , slots{{.offset = 0, .size = static_cast<size_type>(capacity * sizeof(T))}}
         {
+        }
+
+        size_type offset(const T *pointer) const
+        {
+            return static_cast<size_type>(pointer - std::launder(reinterpret_cast<const T *>(storage.get())));
+        }
+
+        T *pointer(size_type offset) const
+        {
+            return std::launder(reinterpret_cast<T *>(storage.get() + offset * sizeof(T)));
         }
     };
 
@@ -76,7 +87,7 @@ class BestFitLinearAllocator
             {
                 size_type offset{slot_it->offset};
                 _slots.erase(slot_it);
-                return reinterpret_cast<T *>(&_storage[offset]);
+                return std::launder(reinterpret_cast<T *>(new (_storage + offset) std::byte[size]));
             }
             else if (
                 slot_it->size - leading_space >= size &&
@@ -109,12 +120,12 @@ class BestFitLinearAllocator
             selected_slot_it->size = selected_slot_leading_space;
             _slots.emplace(selected_slot_it + 1, offset + size, selected_slot_following_space);
         }
-        return reinterpret_cast<T *>(&_storage[offset]);
+        return std::launder(reinterpret_cast<T *>(new (_storage + offset) std::byte[size]));
     }
 
     void deallocate(T *array, size_type size)
     {
-        size_type offset{static_cast<size_type>((array - reinterpret_cast<T *>(_storage)) * sizeof(T))};
+        size_type offset{static_cast<size_type>((array - std::launder(reinterpret_cast<T *>(_storage))) * sizeof(T))};
         size *= sizeof(T);
 
         auto next_slot_it = std::find_if(_slots.begin(), _slots.end(), [&](Slot slot) {

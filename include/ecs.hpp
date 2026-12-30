@@ -3,13 +3,14 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "components.hpp"
-#include "id_generator.hpp"
 #include "memory/pool_allocator.hpp"
 #include "multi_span.hpp"
 #include "utils/types.hpp"
@@ -57,25 +58,92 @@ struct Archetype
     std::uint16_t entity_count_per_chunk{};
 };
 
-struct ArchetypeRef
+struct IdentifiedArchetype
 {
-    ArchetypeId archetype_id{};
+    ArchetypeId id{};
     Archetype &archetype;
+};
+
+struct ArchetypeComponent
+{
+    ComponentType type{};
+    ComponentOffset offset{};
+};
+
+struct ArchetypeComponents
+{
+    std::vector<ArchetypeComponent> components{};
+};
+
+struct ComponentArchetypes
+{
+    std::vector<ArchetypeId> archetype_ids{};
+    std::vector<ComponentOffset> component_offsets{};
+};
+
+template <typename... TComponents>
+struct IdentifiedComponents
+{
+    EntityId entity_id{};
+    std::tuple<TComponents &...> components;
 };
 
 extern Memory::PoolAllocator<1U << 18, ARCHETYPE_CHUNK_SIZE> g_chunk_allocator;
 
 extern std::vector<Archetype> g_archetypes;
 
-extern std::vector<std::vector<ArchetypeId>> g_component_archetype_ids;
-extern std::vector<std::vector<ComponentOffset>> g_component_archetype_offsets;
+extern std::vector<ArchetypeComponents> g_archetype_components;
+extern std::vector<ComponentArchetypes> g_component_archetypes;
 
-extern IdGenerator<EntityId> g_entity_id_generator;
 extern std::vector<EntityLocation> g_entity_locations;
+
+template <typename... TComponents>
+struct SortedComponents
+{
+    std::array<ComponentType, sizeof...(TComponents)> sorted_types{};
+    std::array<std::uint16_t, sizeof...(TComponents)> order_in_sorted_types{};
+};
+
+template <typename... TComponents, std::size_t... IS>
+consteval SortedComponents<TComponents...> get_sorted_components_impl(std::index_sequence<IS...>)
+{
+    using TypeAndIndex = std::pair<ComponentType, std::size_t>;
+
+    std::array<TypeAndIndex, sizeof...(TComponents)> types_and_indices{std::make_pair(TComponents::TYPE, IS)...};
+    std::sort(types_and_indices.begin(), types_and_indices.end(), [](auto a, auto b) {
+        return a.first < b.first;
+    });
+
+    SortedComponents<TComponents...> sorted_cmpts{};
+    for (std::size_t index{}; index < sizeof...(TComponents); ++index)
+    {
+        sorted_cmpts.sorted_types[index] = types_and_indices[index].first;
+        sorted_cmpts.order_in_sorted_types[index] = static_cast<std::uint16_t>(
+            std::find_if(
+                types_and_indices.cbegin(),
+                types_and_indices.cend(),
+                [index](auto type_and_index) {
+                    return type_and_index.second == index;
+                }
+            ) -
+            types_and_indices.cbegin()
+        );
+    }
+
+    return sorted_cmpts;
+}
+
+template <typename... TComponents>
+consteval SortedComponents<TComponents...> get_sorted_components()
+{
+    return get_sorted_components_impl<TComponents...>(std::index_sequence_for<TComponents...>{});
+}
 
 void init_ecs(std::size_t user_component_type_count);
 
-ArchetypeRef get_or_create_archetype(
+EntityId generate_entity_id();
+
+IdentifiedArchetype get_or_create_archetype(
     std::span<const ComponentType> component_types, std::span<const std::size_t> component_sizes
 );
 
@@ -85,44 +153,21 @@ Archetype create_archetype(
     std::span<const std::size_t> component_sizes
 );
 
-template <std::size_t N>
-struct SortedComponentAttrs
-{
-    std::array<ComponentType, N> component_types;
-    std::array<std::size_t, N> component_sizes;
-};
-
-template <typename... TComponents>
-consteval SortedComponentAttrs<sizeof...(TComponents)> get_sorted_component_attrs()
-{
-    using AttrPair = std::pair<ComponentType, std::size_t>;
-
-    std::array<AttrPair, sizeof...(TComponents)> attr_pairs{std::make_pair(TComponents::TYPE, sizeof(TComponents))...};
-    std::sort(attr_pairs.begin(), attr_pairs.end(), [](const AttrPair &a, const AttrPair &b) {
-        return a.first < b.first;
-    });
-
-    SortedComponentAttrs<sizeof...(TComponents)> sorted_attrs{};
-    for (std::size_t index{}; index < sizeof...(TComponents); ++index)
-    {
-        sorted_attrs.component_types[index] = attr_pairs[index].first;
-        sorted_attrs.component_sizes[index] = attr_pairs[index].second;
-    }
-    return sorted_attrs;
-}
-
 template <typename... TComponents, std::size_t... IS>
-EntityId add_entity_to_archetype(
-    ArchetypeId archetype_id, Archetype &archetype, const TComponents &...components, std::index_sequence<IS...>
+std::tuple<TComponents &...> add_entity_to_archetype(
+    ArchetypeId archetype_id,
+    Archetype &archetype,
+    EntityId entity_id,
+    const TComponents &...components,
+    std::index_sequence<IS...>
 )
 {
-    EntityId entity_id{g_entity_id_generator.generate()};
     std::uint32_t entity_index{archetype.entity_count % archetype.entity_count_per_chunk};
 
     std::byte *chunk{};
     if (entity_index == 0)
     {
-        chunk = static_cast<std::byte *>(g_chunk_allocator.get_chunk());
+        chunk = g_chunk_allocator.get_chunk();
         archetype.chunks.push_back(chunk);
     }
     else
@@ -130,24 +175,15 @@ EntityId add_entity_to_archetype(
         chunk = archetype.chunks.back();
     }
 
-    EntityId *entity_id_array{reinterpret_cast<EntityId *>(chunk)};
+    EntityId *entity_id_array{std::launder(reinterpret_cast<EntityId *>(chunk))};
     entity_id_array[entity_index] = entity_id;
 
-    std::array<std::size_t, sizeof...(TComponents)> cmpt_types{static_cast<std::size_t>(TComponents::TYPE)...};
-    std::array<const std::vector<ArchetypeId> *, sizeof...(TComponents)> cmpt_archetype_id_arrays{
-        &g_component_archetype_ids[cmpt_types[IS]]...
-    };
-    std::array<std::size_t, sizeof...(TComponents)> cmpt_array_indices{static_cast<std::size_t>(
-        std::find(cmpt_archetype_id_arrays[IS]->cbegin(), cmpt_archetype_id_arrays[IS]->cend(), archetype_id) -
-        cmpt_archetype_id_arrays[IS]->cbegin()
-    )...};
-    std::array<ComponentOffset, sizeof...(TComponents)> cmpt_offsets{
-        g_component_archetype_offsets[cmpt_types[IS]][cmpt_array_indices[IS]]...
-    };
+    static constexpr auto sorted_cmpts = get_sorted_components<TComponents...>();
+    const std::vector<ArchetypeComponent> &archetype_cmpts{g_archetype_components[archetype_id].components};
     std::array<std::byte *, sizeof...(TComponents)> cmpt_ptrs{
-        chunk + cmpt_offsets[IS] + entity_index * sizeof(TComponents)...
+        chunk + archetype_cmpts[sorted_cmpts.order_in_sorted_types[IS]].offset + entity_index * sizeof(TComponents)...
     };
-    (new (cmpt_ptrs[IS]) TComponents{components}, ...);
+    (std::construct_at(std::launder(reinterpret_cast<TComponents *>(cmpt_ptrs[IS])), components), ...);
 
     ++archetype.entity_count;
 
@@ -156,98 +192,175 @@ EntityId add_entity_to_archetype(
     else
         g_entity_locations[entity_id - 1] = {archetype_id, entity_index};
 
-    return entity_id;
+    return std::tie(*std::launder(reinterpret_cast<TComponents *>(cmpt_ptrs[IS]))...);
 }
 
 template <typename... TComponents>
-EntityId create_entity(const TComponents &...components)
+struct SortedComponentSizes
 {
-    constexpr static auto sorted_attrs = get_sorted_component_attrs<TComponents...>();
-    ArchetypeRef archetype_ref{get_or_create_archetype(sorted_attrs.component_types, sorted_attrs.component_sizes)};
+    std::array<ComponentType, sizeof...(TComponents)> types{};
+    std::array<std::size_t, sizeof...(TComponents)> sizes{};
+};
+
+template <typename... TComponents>
+consteval SortedComponentSizes<TComponents...> get_sorted_component_sizes()
+{
+    using TypeAndSize = std::pair<ComponentType, std::size_t>;
+
+    std::array<TypeAndSize, sizeof...(TComponents)> types_and_sizes{
+        std::make_pair(TComponents::TYPE, sizeof(TComponents))...
+    };
+    std::sort(types_and_sizes.begin(), types_and_sizes.end(), [](auto a, auto b) {
+        return a.first < b.first;
+    });
+
+    SortedComponentSizes<TComponents...> sorted_cmpt_sizes{};
+    for (std::size_t index{}; index < sizeof...(TComponents); ++index)
+    {
+        sorted_cmpt_sizes.types[index] = types_and_sizes[index].first;
+        sorted_cmpt_sizes.sizes[index] = types_and_sizes[index].second;
+    }
+    return sorted_cmpt_sizes;
+}
+
+template <typename... TComponents>
+std::tuple<TComponents &...> create_entity(EntityId entity_id, const TComponents &...components)
+{
+    static constexpr auto sorted_cmpt_sizes = get_sorted_component_sizes<TComponents...>();
+    auto [archetype_id, archetype] = get_or_create_archetype(sorted_cmpt_sizes.types, sorted_cmpt_sizes.sizes);
     return add_entity_to_archetype<TComponents...>(
-        archetype_ref.archetype_id, archetype_ref.archetype, components..., std::index_sequence_for<TComponents...>{}
+        archetype_id, archetype, entity_id, components..., std::index_sequence_for<TComponents...>{}
     );
+}
+
+template <typename... TComponents>
+IdentifiedComponents<TComponents...> create_entity(const TComponents &...components)
+{
+    EntityId entity_id{generate_entity_id()};
+    return IdentifiedComponents{entity_id, create_entity(entity_id, components...)};
+}
+
+template <typename TComponent>
+TComponent *get_entity_component_ptr(EntityId entity_id)
+{
+    const EntityLocation &entity_location{g_entity_locations[entity_id - 1]};
+    const std::vector<ArchetypeComponent> &archetype_cmpts{
+        g_archetype_components[entity_location.archetype_id].components
+    };
+
+    const ArchetypeComponent &archetype_cmpt{
+        *std::find_if(archetype_cmpts.cbegin(), archetype_cmpts.cend(), [](const auto &cmpt) {
+            return cmpt.type == TComponent::TYPE;
+        })
+    };
+
+    Archetype &archetype{g_archetypes[entity_location.archetype_id]};
+    std::uint32_t chunk_index{entity_location.entity_index / archetype.entity_count_per_chunk};
+    std::uint32_t chunk_entity_index{entity_location.entity_index % archetype.entity_count_per_chunk};
+    std::byte *chunk_ptr{archetype.chunks[chunk_index]};
+    return &std::launder(reinterpret_cast<TComponent *>(chunk_ptr + archetype_cmpt.offset))[chunk_entity_index];
 }
 
 template <typename TComponent>
 TComponent &get_entity_component(EntityId entity_id)
 {
-    const EntityLocation &entity_location{g_entity_locations[entity_id - 1]};
-    Archetype &archetype{g_archetypes[entity_location.archetype_id]};
-    std::uint32_t chunk_index{entity_location.entity_index / archetype.entity_count_per_chunk};
-    std::uint32_t chunk_entity_index{entity_location.entity_index % archetype.entity_count_per_chunk};
-    std::byte *chunk_ptr{archetype.chunks[chunk_index]};
+    return *get_entity_component_ptr<TComponent>(entity_id);
+}
 
-    const std::vector<ArchetypeId> &cmpt_archetype_ids{
-        g_component_archetype_ids[static_cast<std::size_t>(TComponent::TYPE)]
+template <typename TComponent>
+TComponent &set_entity_component(EntityId entity_id, TComponent &&component)
+{
+    std::remove_reference_t<TComponent> *cmpt_ptr{
+        get_entity_component_ptr<std::remove_reference_t<TComponent>>(entity_id)
     };
-    std::ptrdiff_t cmpt_array_offset{
-        std::find(cmpt_archetype_ids.cbegin(), cmpt_archetype_ids.cend(), entity_location.archetype_id) -
-        cmpt_archetype_ids.cbegin()
-    };
-    std::size_t cmpt_offset{
-        g_component_archetype_offsets[static_cast<std::size_t>(TComponent::TYPE)][cmpt_array_offset]
-    };
-
-    return reinterpret_cast<TComponent *>(chunk_ptr + cmpt_offset)[chunk_entity_index];
+    std::destroy_at(cmpt_ptr);
+    std::construct_at(cmpt_ptr, std::forward<TComponent>(component));
+    return *cmpt_ptr;
 }
 
 template <typename... TComponents, std::size_t... IS>
-std::tuple<TComponents &...> get_entity_components_impl(EntityId entity_id, std::index_sequence<IS...>)
+std::tuple<TComponents *...> get_entity_component_ptrs_impl(EntityId entity_id, std::index_sequence<IS...>)
 {
+    static constexpr auto sorted_cmpts = get_sorted_components<TComponents...>();
+
     const EntityLocation &entity_location{g_entity_locations[entity_id - 1]};
+    const std::vector<ArchetypeComponent> &archetype_cmpts{
+        g_archetype_components[entity_location.archetype_id].components
+    };
+
+    std::array<ComponentOffset, sizeof...(TComponents)> cmpt_offsets;
+    std::size_t archetype_cmpt_index{0};
+    for (std::size_t index{}; index < sizeof...(TComponents); ++index)
+    {
+        while (archetype_cmpts[archetype_cmpt_index].type != sorted_cmpts.sorted_types[index])
+            ++archetype_cmpt_index;
+
+        cmpt_offsets[index] = archetype_cmpts[archetype_cmpt_index++].offset;
+    }
+
     Archetype &archetype{g_archetypes[entity_location.archetype_id]};
     std::uint32_t chunk_index{entity_location.entity_index / archetype.entity_count_per_chunk};
     std::uint32_t chunk_entity_index{entity_location.entity_index % archetype.entity_count_per_chunk};
     std::byte *chunk_ptr{archetype.chunks[chunk_index]};
-
-    std::array<const std::vector<ArchetypeId> *, sizeof...(TComponents)> cmpt_archetype_ids{
-        &g_component_archetype_ids[static_cast<std::size_t>(TComponents::TYPE)]...
-    };
-    std::array<std::ptrdiff_t, sizeof...(TComponents)> cmpt_array_offsets{
-        (std::find(cmpt_archetype_ids[IS]->cbegin(), cmpt_archetype_ids[IS]->cend(), entity_location.archetype_id) -
-         cmpt_archetype_ids[IS]->cbegin())...
-    };
-    std::array<std::size_t, sizeof...(TComponents)> cmpt_offsets{
-        g_component_archetype_offsets[static_cast<std::size_t>(TComponents::TYPE)][cmpt_array_offsets[IS]]...
-    };
-
-    return std::tie(reinterpret_cast<TComponents *>(chunk_ptr + cmpt_offsets[IS])[chunk_entity_index]...);
+    return std::make_tuple(&reinterpret_cast<TComponents *>(
+        chunk_ptr + cmpt_offsets[sorted_cmpts.order_in_sorted_types[IS]]
+    )[chunk_entity_index]...);
 }
 
 template <typename... TComponents>
 std::tuple<TComponents &...> get_entity_components(EntityId entity_id)
 {
-    return get_entity_components_impl<TComponents...>(entity_id, std::index_sequence_for<TComponents...>{});
+    return std::apply(
+        [](TComponents *...ptrs) {
+            return std::tie(*ptrs...);
+        },
+        get_entity_component_ptrs_impl<TComponents...>(entity_id, std::index_sequence_for<TComponents...>{})
+    );
+}
+
+template <typename... TComponents>
+std::tuple<TComponents &...> set_entity_components(EntityId entity_id, TComponents &&...components)
+{
+    return std::apply(
+        [cmpts = std::forward_as_tuple(std::forward<TComponents>(components)...)](
+            std::remove_reference_t<TComponents> *...ptrs
+        ) {
+            (std::destroy_at(ptrs), ...);
+            (std::construct_at(ptrs, std::get<TComponents &&>(std::move(cmpts))), ...);
+            return std::tie(*ptrs...);
+        },
+        get_entity_component_ptrs_impl<std::remove_reference_t<TComponents>...>(
+            entity_id, std::index_sequence_for<TComponents...>{}
+        )
+    );
 }
 
 template <typename... TComponents, typename TFunctor, std::size_t... ISLess1, std::size_t... IS>
 void execute_impl(TFunctor functor, std::index_sequence<ISLess1...>, std::index_sequence<IS...>)
 {
-    std::array<const std::vector<ArchetypeId> *, sizeof...(TComponents)> cmpt_archetype_id_vectors{
-        &g_component_archetype_ids[static_cast<std::size_t>(TComponents::TYPE)]...
+    std::array<const ComponentArchetypes *, sizeof...(TComponents)> cmpt_archetypes{
+        &g_component_archetypes[static_cast<std::size_t>(TComponents::TYPE)]...
     };
 
     std::array<std::size_t, sizeof...(TComponents)> cmpt_archetype_indices{};
-    std::array<std::size_t, sizeof...(TComponents)> cmpt_archetype_counts{cmpt_archetype_id_vectors[IS]->size()...};
+    std::array<std::size_t, sizeof...(TComponents)> cmpt_archetype_counts{cmpt_archetypes[IS]->archetype_ids.size()...};
 
     while (((cmpt_archetype_indices[IS] < cmpt_archetype_counts[IS]) && ...))
     {
         std::array<ArchetypeId, sizeof...(TComponents)> cmpt_archetype_ids{
-            (*cmpt_archetype_id_vectors[IS])[cmpt_archetype_indices[IS]]...
+            cmpt_archetypes[IS]->archetype_ids[cmpt_archetype_indices[IS]]...
         };
 
         if (((cmpt_archetype_ids[0] == cmpt_archetype_ids[ISLess1 + 1]) && ...))
         {
             const Archetype &archetype{g_archetypes[cmpt_archetype_ids[0]]};
+            std::array<ComponentOffset, sizeof...(TComponents)> cmpt_offsets{
+                cmpt_archetypes[IS]->component_offsets[cmpt_archetype_indices[IS]]...
+            };
 
             for (std::uint32_t chunk_index{}; chunk_index < archetype.chunks.size(); ++chunk_index)
             {
                 std::byte *chunk_ptr{archetype.chunks[chunk_index]};
-                std::array<ComponentOffset, sizeof...(TComponents)> cmpt_offsets{
-                    g_component_archetype_offsets[static_cast<std::size_t>(TComponents::TYPE)]
-                                                 [cmpt_archetype_indices[IS]]...
-                };
 
                 functor(
                     (archetype.entity_count - chunk_index * archetype.entity_count_per_chunk) %

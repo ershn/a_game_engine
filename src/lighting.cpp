@@ -1,5 +1,3 @@
-#include <span>
-
 #include "lighting.hpp"
 #include "transform.hpp"
 
@@ -9,21 +7,21 @@ namespace
 {
 void calc_directional_light(Core::EntityId entity_id, const Math::Matrix4 &wv_matrix, LightBlock::Light &computed_light)
 {
-    auto [transform, directional_light] =
-        Core::get_entity_components<const Core::Transform, const DirectionalLight>(entity_id);
+    auto [transform_ref, directional_light] =
+        Core::get_entity_components<const Core::TransformRef, const DirectionalLight>(entity_id);
 
     computed_light = {
-        .view_position{wv_matrix * Math::Vector4{transform.position, 0.0f}},
+        .view_position{wv_matrix * Math::Vector4{transform_ref.position(), 0.0f}},
         .intensity{directional_light.light_intensity}
     };
 }
 
 void calc_point_light(Core::EntityId entity_id, const Math::Matrix4 &wv_matrix, LightBlock::Light &computed_light)
 {
-    auto [transform, point_light] = Core::get_entity_components<const Core::Transform, const PointLight>(entity_id);
+    auto [transform_ref, point_light] = Core::get_entity_components<const Core::TransformRef, const PointLight>(entity_id);
 
     computed_light = {
-        .view_position{wv_matrix * Math::Vector4{transform.position, 1.0f}}, .intensity{point_light.light_intensity}
+        .view_position{wv_matrix * Math::Vector4{transform_ref.position(), 1.0f}}, .intensity{point_light.light_intensity}
     };
 }
 } // namespace

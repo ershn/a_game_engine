@@ -1,7 +1,5 @@
 #include <functional>
 #include <span>
-#include <utility>
-#include <vector>
 
 #include "camera.hpp"
 #include "dds.hpp"
@@ -18,6 +16,7 @@
 #include "rendering.hpp"
 #include "spherical_camera.hpp"
 #include "time.hpp"
+#include "transform.hpp"
 #include "transformations.hpp"
 
 #include "game/diorama_mesh.hpp"
@@ -118,9 +117,9 @@ struct RotationOverTime
     float angle{};
 };
 
-void rotate_over_time(Core::Transform &transform, const RotationOverTime &rotation_over_time)
+void rotate_over_time(Core::TransformRef &transform_ref, const RotationOverTime &rotation_over_time)
 {
-    transform.orientation *=
+    transform_ref.transform().rotation *=
         Math::axis_angle_quaternion(rotation_over_time.axis, rotation_over_time.angle * Time::delta_time());
 }
 
@@ -140,18 +139,18 @@ Math::Matrix4 projective_texturing_matrix(float vertical_fov)
            Math::perspective_proj_matrix(1.0f, vertical_fov);
 }
 
-void calc_spotlight_matrix(Spotlight &spotlight, const Core::Transform &transform)
+void calc_spotlight_matrix(Spotlight &spotlight, const Core::TransformRef &transform_ref)
 {
     const auto &world_to_view_matrix = Core::get_entity_component<Gfx::WorldToViewMatrix>(spotlight.camera_id).matrix;
 
-    Math::Vector4 spotlight_view_position{world_to_view_matrix * Math::Vector4{transform.position, 1.0f}};
+    Math::Vector4 spotlight_view_position{world_to_view_matrix * Math::Vector4{transform_ref.position(), 1.0f}};
     Math::Vector4 spotlight_view_direction{
-        world_to_view_matrix * Math::affine_rotation_matrix(transform.orientation) *
+        world_to_view_matrix * Math::affine_rotation_matrix(transform_ref.rotation()) *
         Math::Vector4{0.0f, 0.0f, -1.0f, 0.0f}
     };
 
     Math::Matrix4 view_to_world_matrix{Math::inverse(world_to_view_matrix)};
-    Math::Matrix4 world_to_spotlight_matrix{Math::inverse(Core::transform_matrix(transform))};
+    Math::Matrix4 world_to_spotlight_matrix{Math::inverse(transform_ref.local_to_world_matrix())};
     Math::Matrix4 proj_tex_matrix = projective_texturing_matrix(Math::radians(spotlight.vertical_fov)) *
                                     world_to_spotlight_matrix * view_to_world_matrix;
 
@@ -170,13 +169,13 @@ void ProjectedLightScene::init()
     auto space_axes_mesh_id = next_mesh_id++;
     Gfx::create_mesh<1>(space_axes_mesh_id, std::function{create_space_axes_mesh});
 
-    auto [unlit_shader_id, _1] = Gfx::create_shader<Gfx::UnlitShader>(
+    auto [unlit_shader_id, _] = Gfx::create_shader<Gfx::UnlitShader>(
         {{Gfx::OGL::ShaderType::VERTEX, "shaders/unlit.vert"}, {Gfx::OGL::ShaderType::FRAGMENT, "shaders/unlit.frag"}}
     );
 
-    auto [unlit_material_id, _] = Gfx::create_material<Gfx::UnlitMaterial>(unlit_shader_id);
+    auto [unlit_material_id, _2] = Gfx::create_material<Gfx::UnlitMaterial>(unlit_shader_id);
 
-    auto [spotlight_shader_id, _2] = Gfx::create_shader<SpotlightShader>(
+    auto [spotlight_shader_id, _3] = Gfx::create_shader<SpotlightShader>(
         {{Gfx::OGL::ShaderType::VERTEX, "shaders/game/spotlight.vert"},
          {Gfx::OGL::ShaderType::FRAGMENT, "shaders/game/spotlight.frag"}}
     );
@@ -247,13 +246,13 @@ void ProjectedLightScene::init()
     auto light_buffer_range_id = light_buffer.create_range();
 
     // Camera
-    Core::EntityId camera_id{};
+    Core::EntityId camera_id;
     {
         Gfx::PerspectiveCamera camera{.near_plane_z{0.1f}, .far_plane_z{1000.0f}, .vertical_fov{Math::radians(50.0f)}};
 
         auto projection_buffer = Gfx::create_uniform_buffer<Gfx::ProjectionBlock>();
 
-        camera_id = Core::create_entity(
+        auto [id, _] = Core::create_entity(
             camera,
             Gfx::WorldToViewMatrix{.matrix{1.0f}},
             Gfx::ViewToClipMatrix{
@@ -269,52 +268,68 @@ void ProjectedLightScene::init()
             },
             GameKeyboardController{}
         );
+        camera_id = id;
     }
 
     // Light settings
-    auto light_settings_id = Core::create_entity(
-        Gfx::LightSettings{
-            .ambient_light_intensity{0.2f, 0.2f, 0.2f, 1.0f},
-            .light_attenuation{1.0f / (30.0f * 30.0f)},
-            .max_intensity{2.0f}
-        }
-    );
+    Core::EntityId light_settings_id;
+    {
+        auto [id, _] = Core::create_entity(
+            Gfx::LightSettings{
+                .ambient_light_intensity{0.2f, 0.2f, 0.2f, 1.0f},
+                .light_attenuation{1.0f / (30.0f * 30.0f)},
+                .max_intensity{2.0f}
+            }
+        );
+        light_settings_id = id;
+    }
 
     // Directional light
-    auto directional_light_id = Core::create_entity(
-        Core::Transform{.position{Math::normalize(Math::Vector3{-0.2f, 0.5f, 0.5f})}},
-        Gfx::DirectionalLight{.light_intensity{0.2f, 0.2f, 0.2f, 1.0f}}
-    );
+    Core::EntityId directional_light_id;
+    {
+        auto [id, _] = Core::create_entity(
+            Core::Transform{.position{Math::normalize(Math::Vector3{-0.2f, 0.5f, 0.5f})}},
+            Gfx::DirectionalLight{.light_intensity{0.2f, 0.2f, 0.2f, 1.0f}}
+        );
+        directional_light_id = id;
+    }
 
     // Point light
-    auto point_light_id = Core::create_entity(
-        Core::Transform{.position{5.0f, 6.0f, 0.5f}},
-        Gfx::PointLight{.light_intensity{Math::Vector4{3.5f, 6.5f, 3.0f, 1.0f} * 0.5f}}
-    );
+    Core::EntityId point_light_id;
+    {
+        auto [id, _] = Core::create_entity(
+            Core::Transform{.position{5.0f, 6.0f, 0.5f}},
+            Gfx::PointLight{.light_intensity{Math::Vector4{3.5f, 6.5f, 3.0f, 1.0f} * 0.5f}}
+        );
+        point_light_id = id;
+    }
 
     auto spotlight_buffer = Gfx::create_uniform_buffer<SpotlightBlock>();
     auto spotlight_buffer_range_id = spotlight_buffer.create_range();
 
     // Spotlight
-    auto spotlight_id = Core::create_entity(
-        Core::Transform{
-            .position{0.0f, 0.0f, 25.0f},
-            .orientation{Math::axis_angle_quaternion(Math::right<Math::Vector3>, Math::radians(-5.0f))},
-            .scale{15.0f}
-        },
-        Gfx::LocalToWorldMatrix{},
-        Gfx::MaterialRef{unlit_material_id},
-        Gfx::MeshRef{space_axes_mesh_id},
-        Gfx::Renderer{},
-        Spotlight{
-            .camera_id = camera_id,
-            .vertical_fov = 60.0f,
-            .uniform_buffer = spotlight_buffer,
-            .uniform_buffer_range_id = spotlight_buffer_range_id
-        }
-    );
+    Core::EntityId spotlight_id;
+    {
+        auto [id, cmpts] = Core::create_entity(
+            Core::Transform{
+                .position{0.0f, 0.0f, 25.0f},
+                .rotation{Math::axis_angle_quaternion(Math::right<Math::Vector3>, Math::radians(-5.0f))},
+                .scale{15.0f}
+            },
+            Gfx::MaterialRef{unlit_material_id},
+            Gfx::MeshRef{space_axes_mesh_id},
+            Gfx::Renderer{},
+            Spotlight{
+                .camera_id = camera_id,
+                .vertical_fov = 60.0f,
+                .uniform_buffer = spotlight_buffer,
+                .uniform_buffer_range_id = spotlight_buffer_range_id
+            }
+        );
+        spotlight_id = id;
 
-    Gfx::init_renderer(spotlight_id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
+    }
 
     // Light group
     Core::create_entity(
@@ -337,19 +352,18 @@ void ProjectedLightScene::init()
         material.spotlight_texture_id = spotlight_texture_id;
         material.spotlight_sampler_id = spotlight_sampler_id;
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{
                 .position{0.0f, -33.5f, 0.0f},
-                .orientation{Math::axis_angle_quaternion(Math::right<Math::Vector3>, Math::radians(-90.0f))},
+                .rotation{Math::axis_angle_quaternion(Math::right<Math::Vector3>, Math::radians(-90.0f))},
                 .scale{47.0f}
             },
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{Gfx::PLANE_MESH_ID},
             Gfx::Renderer{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 
     // Diorama
@@ -365,15 +379,14 @@ void ProjectedLightScene::init()
         material.spotlight_texture_id = spotlight_texture_id;
         material.spotlight_sampler_id = spotlight_sampler_id;
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{.position{0.0f, -10.0f, 0.0f}, .scale{47.0f}},
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{mesh_id},
             Gfx::Renderer{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 
     // Leaning bar
@@ -386,17 +399,16 @@ void ProjectedLightScene::init()
         material.spotlight_texture_id = spotlight_texture_id;
         material.spotlight_sampler_id = spotlight_sampler_id;
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{
-                .position{3.0f, -7.0f, -10.0f}, .orientation{0.76604f, 0.64278f, 0.0f, 0.0f}, .scale{5.0f, 5.0f, 45.0f}
+                .position{3.0f, -7.0f, -10.0f}, .rotation{0.76604f, 0.64278f, 0.0f, 0.0f}, .scale{5.0f, 5.0f, 45.0f}
             },
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{Gfx::CUBE_MESH_ID},
             Gfx::Renderer{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 
     // Spinning bar
@@ -409,20 +421,19 @@ void ProjectedLightScene::init()
         material.spotlight_texture_id = spotlight_texture_id;
         material.spotlight_sampler_id = spotlight_sampler_id;
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{
                 .position{-7.0f, 0.0f, 8.0f},
-                .orientation{0.791242f, -0.148446f, 0.554035f, 0.212003f},
+                .rotation{0.791242f, -0.148446f, 0.554035f, 0.212003f},
                 .scale{4.0f, 4.0f, 35.0f}
             },
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{Gfx::CUBE_MESH_ID},
             Gfx::Renderer{},
             RotationOverTime{.axis{Math::backward<Math::Vector3>}, .angle{1.0f}}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 
     // Right bar
@@ -435,15 +446,14 @@ void ProjectedLightScene::init()
         material.spotlight_texture_id = spotlight_texture_id;
         material.spotlight_sampler_id = spotlight_sampler_id;
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{.position{13.0f, -2.0f, 0.0f}, .scale{4.0f, 4.0f, 10.0f}},
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{Gfx::CUBE_MESH_ID},
             Gfx::Renderer{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 
     // Cube
@@ -456,16 +466,15 @@ void ProjectedLightScene::init()
         material.spotlight_texture_id = spotlight_texture_id;
         material.spotlight_sampler_id = spotlight_sampler_id;
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{.position{0.0f, 1.0f, 0.0f}, .scale{3.0f}},
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{Gfx::CUBE_MESH_ID},
             Gfx::Renderer{},
             RotationOverTime{.axis{Math::up<Math::Vector3>}, .angle{1.0f}}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 }
 

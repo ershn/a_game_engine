@@ -127,7 +127,7 @@ void update_window_space_camera_matrix(
     const ProjectionUniformBuffer &projection_uniform_buffer
 );
 
-void calc_camera_view_matrix(const Core::Transform &camera_transform, WorldToViewMatrix &view_matrix);
+void calc_camera_view_matrix(const Core::TransformRef &camera_transform_ref, WorldToViewMatrix &view_matrix);
 
 template <typename TCameraIterator>
 struct CameraStackIterator
@@ -139,13 +139,13 @@ struct CameraStackIterator
     CameraStackIterator(TCameraIterator camera_it, TCameraIterator camera_end)
         : camera_it{camera_it}
         , camera_end{camera_end}
-        , camera_stack{Utils::get_ref<CameraStackOrder>(*camera_it).stack}
+        , camera_stack{Utils::deref_element<CameraStackOrder>(*camera_it).stack}
     {
     }
 
     operator bool() const
     {
-        return camera_it != camera_end && Utils::get_ref<CameraStackOrder>(*camera_it).stack == camera_stack;
+        return camera_it != camera_end && Utils::deref_element<CameraStackOrder>(*camera_it).stack == camera_stack;
     }
 
     CameraStackIterator &operator++()
@@ -166,7 +166,7 @@ TCameraIterator for_each_camera_stack(
 )
 {
     while (camera_it != camera_end &&
-           TCameraStackCmp{}(Utils::get_ref<CameraStackOrder>(*camera_it).stack, max_camera_stack))
+           TCameraStackCmp{}(Utils::deref_element<CameraStackOrder>(*camera_it).stack, max_camera_stack))
     {
         CameraStackIterator camera_stack_it{camera_it, camera_end};
 

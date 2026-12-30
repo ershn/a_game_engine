@@ -19,7 +19,7 @@ struct Vector2X
 
     constexpr Vector2X() = default;
 
-    constexpr Vector2X(T value)
+    explicit constexpr Vector2X(T value)
         : x{value}
         , y{value}
     {
@@ -93,7 +93,7 @@ struct Vector3X
 
     constexpr Vector3X() = default;
 
-    constexpr Vector3X(T value)
+    explicit constexpr Vector3X(T value)
         : x{value}
         , y{value}
         , z{value}
@@ -182,7 +182,7 @@ struct Vector4X
 
     constexpr Vector4X() = default;
 
-    constexpr Vector4X(T value)
+    explicit constexpr Vector4X(T value)
         : x{value}
         , y{value}
         , z{value}
@@ -270,13 +270,13 @@ std::ostream &operator<<(std::ostream &out, const Vector4U &vector);
 template <typename T>
 constexpr T min()
 {
-    return {std::numeric_limits<typename T::value_type>::min()};
+    return T{std::numeric_limits<typename T::value_type>::min()};
 };
 
 template <typename T>
 constexpr T max()
 {
-    return {std::numeric_limits<typename T::value_type>::max()};
+    return T{std::numeric_limits<typename T::value_type>::max()};
 };
 
 template <typename T>

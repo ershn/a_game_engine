@@ -27,6 +27,7 @@ struct Material
     const DrawQueue draw_queue{};
 
     Material(Shader &shader, RenderPipelineState render_state, DrawQueue draw_queue);
+    virtual ~Material() = default;
 
     virtual void apply_properties() const = 0;
 };

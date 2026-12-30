@@ -23,7 +23,7 @@ struct TransformKeyboardController
     enum Mode : std::uint8_t
     {
         TRANSLATION,
-        ORIENTATION,
+        ROTATION,
         SCALING,
 
         LAST_VALUE
@@ -36,5 +36,5 @@ struct TransformKeyboardController
     Mode mode{};
 };
 
-void control_transform_via_keyboard(TransformKeyboardController &controller, Age::Core::Transform &transform);
+void control_transform_via_keyboard(TransformKeyboardController &controller, Age::Core::TransformRef &transform_ref);
 } // namespace Game

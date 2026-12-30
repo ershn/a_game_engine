@@ -95,7 +95,7 @@ void InfinitySymbolScene::init()
 {
     Gfx::MeshId next_mesh_id{Gfx::USER_MESH_START_ID};
 
-    auto [unlit_color_shader_id, _1] = Gfx::create_shader<Gfx::UnlitColorShader>(
+    auto [unlit_color_shader_id, _] = Gfx::create_shader<Gfx::UnlitColorShader>(
         {{Gfx::OGL::ShaderType::VERTEX, "shaders/unlit_color.vert"},
          {Gfx::OGL::ShaderType::FRAGMENT, "shaders/unlit.frag"}}
     );
@@ -212,7 +212,7 @@ void InfinitySymbolScene::init()
 
     // Light settings
     {
-        auto light_settings_id = Core::create_entity(
+        auto [light_settings_id, _] = Core::create_entity(
             Gfx::LightSettings{
                 .ambient_light_intensity{0.2f, 0.2f, 0.2f, 1.0f},
                 .light_attenuation{1.0f / (25.0f * 25.0f)},
@@ -220,21 +220,20 @@ void InfinitySymbolScene::init()
             }
         );
 
-        auto directional_light_id = Core::create_entity(
+        auto [directional_light_id, _2] = Core::create_entity(
             Core::Transform{.position{Math::normalize(Math::Vector3{1.0f, 1.0f, -1.0f})}},
             Gfx::DirectionalLight{.light_intensity{0.6f, 0.6f, 0.6f, 1.0f}}
         );
 
-        auto point_light_id = Core::create_entity(
+        auto [point_light_id, cmpts] = Core::create_entity(
             Core::Transform{.position{10.0f, 0.0f, 1.0f}, .scale{0.5f}},
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{unlit_color_material_id},
             Gfx::MeshRef{Gfx::CUBE_MESH_ID},
             Gfx::Renderer{},
             Gfx::PointLight{.light_intensity{0.4f, 0.4f, 0.4f, 1.0f}}
         );
 
-        Gfx::init_renderer(point_light_id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(point_light_id, cmpts);
 
         Core::create_entity(
             Gfx::LightGroup{
@@ -272,16 +271,15 @@ void InfinitySymbolScene::init()
         material.shininess_texture = shininess_texture_image_unit;
         material.use_shininess_texture = true;
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{.scale{4.0f}},
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{infinity_mesh_id},
             Gfx::Renderer{},
             InfinitySymbol{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 }
 

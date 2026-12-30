@@ -50,10 +50,10 @@ struct TextureMaterial : public Gfx::Material
     }
 };
 
-void update_sun_position(Core::Transform &transform, const Gfx::DirectionalLight &)
+void update_sun_position(Core::TransformRef &transform_ref, const Gfx::DirectionalLight &)
 {
     float time{Time::frame_time() * 0.1f};
-    transform.position = Math::normalize(Math::Vector3{std::cos(time), 1.0f, -std::sin(time)});
+    transform_ref.transform().position = Math::normalize(Math::Vector3{std::cos(time), 1.0f, -std::sin(time)});
 }
 
 void ProceduralTextureScene::init()
@@ -93,7 +93,7 @@ void ProceduralTextureScene::init()
 
     // Light settings
     {
-        auto light_settings_id = Core::create_entity(
+        auto [light_settings_id, _] = Core::create_entity(
             Gfx::LightSettings{
                 .ambient_light_intensity{0.1f, 0.1f, 0.1f, 1.0f},
                 .light_attenuation{1.0f / (25.0f * 25.0f)},
@@ -101,7 +101,7 @@ void ProceduralTextureScene::init()
             }
         );
 
-        auto directional_light_id = Core::create_entity(
+        auto [directional_light_id, _2] = Core::create_entity(
             Core::Transform{.position{Math::normalize(Math::Vector3{1.0f, 1.0f, -1.0f})}},
             Gfx::DirectionalLight{.light_intensity{0.8f, 0.8f, 0.8f, 1.0f}}
         );
@@ -127,15 +127,14 @@ void ProceduralTextureScene::init()
         auto [material_id, material] = Gfx::create_material<TextureMaterial>(shader_id);
         material.light_buffer_range_id = light_buffer_range_id;
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{.scale{1.0f, 1.0f, 1.0f}},
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{Gfx::CUBE_MESH_ID},
             Gfx::Renderer{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 }
 

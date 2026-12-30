@@ -15,7 +15,7 @@ class PoolAllocator
 
     std::byte *_last_allocated_page{};
     std::size_t _page_next_free_chunk_index{};
-    std::vector<void *> _returned_chunks{};
+    std::vector<std::byte *> _returned_chunks{};
 
   public:
     PoolAllocator()
@@ -23,11 +23,11 @@ class PoolAllocator
         _returned_chunks.reserve(16);
     }
 
-    void *get_chunk()
+    std::byte *get_chunk()
     {
         if (_returned_chunks.size() > 0)
         {
-            void *chunk{_returned_chunks.back()};
+            std::byte *chunk{_returned_chunks.back()};
             _returned_chunks.pop_back();
             return chunk;
         }
@@ -41,7 +41,7 @@ class PoolAllocator
         return &_last_allocated_page[_page_next_free_chunk_index++ * ChunkSize];
     }
 
-    void return_chunk(void *chunk_ptr)
+    void return_chunk(std::byte *chunk_ptr)
     {
         _returned_chunks.emplace_back(chunk_ptr);
     }

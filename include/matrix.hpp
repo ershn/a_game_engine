@@ -18,7 +18,7 @@ struct Matrix3
 
     constexpr Matrix3() = default;
 
-    constexpr Matrix3(float scalar)
+    explicit constexpr Matrix3(float scalar)
         : columns{{scalar, 0.0f, 0.0f}, {0.0f, scalar, 0.0f}, {0.0f, 0.0f, scalar}}
     {
     }
@@ -68,7 +68,7 @@ struct Matrix4
 
     constexpr Matrix4() = default;
 
-    constexpr Matrix4(float scalar)
+    explicit constexpr Matrix4(float scalar)
         : columns{
               {scalar, 0.0f, 0.0f, 0.0f},
               {0.0f, scalar, 0.0f, 0.0f},

@@ -1,7 +1,5 @@
 #include <functional>
 #include <span>
-#include <utility>
-#include <vector>
 
 #include "camera.hpp"
 #include "color.hpp"
@@ -15,7 +13,7 @@
 #include "path.hpp"
 #include "rendering.hpp"
 #include "spherical_camera.hpp"
-#include "time.hpp"
+#include "transform.hpp"
 #include "transformations.hpp"
 #include "uniform_blocks.hpp"
 
@@ -116,11 +114,10 @@ void GammaAndTexturesScene::init()
     );
 
     // Camera
-    Core::EntityId camera_id;
     {
         auto projection_buffer = Gfx::create_uniform_buffer<Gfx::ProjectionBlock>();
 
-        camera_id = Core::create_entity(
+        Core::create_entity(
             Gfx::WindowSpaceCamera{},
             Gfx::WorldToViewMatrix{.matrix{1.0f}},
             Gfx::ViewToClipMatrix{Gfx::window_space_orthographic_proj_matrix(1, 1)},
@@ -139,20 +136,17 @@ void GammaAndTexturesScene::init()
     // Plane
     {
         auto mesh_id = next_mesh_id++;
-        Gfx::create_mesh(mesh_id, std::function{create_plane_mesh});
+        Gfx::create_mesh<1>(mesh_id, std::function{create_plane_mesh});
 
         auto [material_id, material] = Gfx::create_material<GammaAndTexturesMaterial>(gamma_and_textures_shader_id);
         material.texture_id = gamma_ramp_texture_id;
         material.sampler_id = nearest_clamp_sampler_id;
 
-        auto id = Core::create_entity(
-            Gfx::LocalToWorldMatrix{.matrix{1.0f}},
-            Gfx::MaterialRef{material_id},
-            Gfx::MeshRef{mesh_id},
-            Gfx::Renderer{}
+        auto [id, cmpts] = Core::create_entity(
+            Core::Transform{}, Gfx::MaterialRef{material_id}, Gfx::MeshRef{mesh_id}, Gfx::Renderer{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 }
 

@@ -175,13 +175,12 @@ void CheckerBoardScene::init()
     );
 
     // Camera
-    Core::EntityId camera_id;
     {
         Gfx::PerspectiveCamera camera{.near_plane_z{0.1f}, .far_plane_z{1000.0f}, .vertical_fov{Math::radians(50.0f)}};
 
         auto projection_buffer = Gfx::create_uniform_buffer<Gfx::ProjectionBlock>();
 
-        camera_id = Core::create_entity(
+        Core::create_entity(
             camera,
             Gfx::WorldToViewMatrix{},
             Gfx::ViewToClipMatrix{
@@ -208,9 +207,8 @@ void CheckerBoardScene::init()
         material.texture_id = checkerboard_texture_id;
         material.sampler_id = mipmap_aniso_sampler_id;
 
-        auto id = Core::create_entity(
+        auto [id, cmpts] = Core::create_entity(
             Core::Transform{},
-            Gfx::LocalToWorldMatrix{},
             Gfx::MaterialRef{material_id},
             Gfx::MeshRef{mesh_id},
             Gfx::Renderer{},
@@ -221,7 +219,7 @@ void CheckerBoardScene::init()
             }
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 }
 

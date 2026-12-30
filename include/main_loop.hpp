@@ -9,6 +9,7 @@
 #include "logging.hpp"
 #include "rendering.hpp"
 #include "time.hpp"
+#include "transform.hpp"
 
 namespace Age::Core
 {
@@ -37,6 +38,7 @@ void run_engine()
         return;
 
     Core::init_ecs(T::component_type_count);
+    Core::init_transform_system();
     Input::init_input_system(window);
     Gfx::init_rendering_system(window);
 

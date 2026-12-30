@@ -4,7 +4,9 @@
 #include "ecs.hpp"
 #include "error_handling.hpp"
 #include "hash.hpp"
+#include "id_generator.hpp"
 #include "memory/memory_size.hpp"
+#include "utils/types.hpp"
 
 template <>
 struct std::hash<std::span<const Age::Core::ComponentType>>
@@ -82,12 +84,12 @@ Memory::PoolAllocator<1U << 18, ARCHETYPE_CHUNK_SIZE> g_chunk_allocator{};
 
 std::vector<Archetype> g_archetypes{};
 // Stored ArchetypeIds are +1
-static std::unordered_map<std::size_t, ArchetypeId> s_component_types_to_archetype_ids{};
+static std::unordered_map<std::size_t, ArchetypeId> s_component_types_to_archetype_id{};
 
-std::vector<std::vector<ArchetypeId>> g_component_archetype_ids{};
-std::vector<std::vector<ComponentOffset>> g_component_archetype_offsets{};
+std::vector<ArchetypeComponents> g_archetype_components{};
+std::vector<ComponentArchetypes> g_component_archetypes{};
 
-IdGenerator<EntityId> g_entity_id_generator{1};
+static IdGenerator<EntityId> s_entity_id_generator{1};
 std::vector<EntityLocation> g_entity_locations{};
 
 void init_ecs(std::size_t user_component_type_count)
@@ -95,26 +97,30 @@ void init_ecs(std::size_t user_component_type_count)
     std::size_t component_type_count{static_cast<std::size_t>(ComponentType::LAST_VALUE) + user_component_type_count};
 
     g_archetypes.reserve(256);
-    s_component_types_to_archetype_ids.reserve(256);
+    s_component_types_to_archetype_id.reserve(256);
 
-    g_component_archetype_ids.resize(component_type_count);
-    g_component_archetype_offsets.resize(component_type_count);
-
-    for (std::size_t index{}; index < component_type_count; ++index)
+    g_archetype_components.reserve(256);
+    g_component_archetypes.resize(component_type_count);
+    for (auto &component_archetypes : g_component_archetypes)
     {
-        g_component_archetype_ids[index].reserve(8);
-        g_component_archetype_offsets[index].reserve(8);
+        component_archetypes.archetype_ids.reserve(8);
+        component_archetypes.component_offsets.reserve(8);
     }
 
     g_entity_locations.reserve(1ULL << 14);
 }
 
-ArchetypeRef get_or_create_archetype(
+EntityId generate_entity_id()
+{
+    return s_entity_id_generator.generate();
+}
+
+IdentifiedArchetype get_or_create_archetype(
     std::span<const ComponentType> component_types, std::span<const std::size_t> component_sizes
 )
 {
     std::size_t hash{std::hash<std::span<const ComponentType>>{}(component_types)};
-    ArchetypeId &stored_archetype_id{s_component_types_to_archetype_ids[hash]};
+    ArchetypeId &stored_archetype_id{s_component_types_to_archetype_id[hash]};
     if (stored_archetype_id == 0)
     {
         ArchetypeId archetype_id{static_cast<ArchetypeId>(g_archetypes.size())};
@@ -125,7 +131,7 @@ ArchetypeRef get_or_create_archetype(
     }
     else
     {
-        ArchetypeId archetype_id{stored_archetype_id - 1U};
+        ArchetypeId archetype_id{static_cast<ArchetypeId>(stored_archetype_id - 1)};
         return {archetype_id, g_archetypes[archetype_id]};
     }
 }
@@ -142,9 +148,7 @@ Archetype create_archetype(
 
     std::size_t entity_size{sizeof(EntityId)};
     for (auto size : component_sizes)
-    {
         entity_size += size;
-    }
 
     archetype.entity_count_per_chunk = static_cast<std::uint16_t>(ARCHETYPE_CHUNK_SIZE / entity_size);
 
@@ -154,9 +158,7 @@ Archetype create_archetype(
         {
             std::size_t padding{padding_to<8>(sizeof(EntityId) * archetype.entity_count_per_chunk)};
             for (std::size_t index{}; index < component_sizes.size() - 1; ++index)
-            {
                 padding += padding_to<8>(component_sizes[index] * archetype.entity_count_per_chunk);
-            }
 
             if (entity_size * archetype.entity_count_per_chunk + padding > ARCHETYPE_CHUNK_SIZE)
                 --archetype.entity_count_per_chunk;
@@ -165,14 +167,20 @@ Archetype create_archetype(
         }
     }
 
+    ArchetypeComponents &archetype_cmpts{g_archetype_components.emplace_back()};
+    archetype_cmpts.components.reserve(component_types.size());
+
     std::size_t in_chunk_offset{sizeof(EntityId) * archetype.entity_count_per_chunk};
     in_chunk_offset += padding_to<8>(in_chunk_offset);
     for (std::size_t index{}; index < component_types.size(); ++index)
     {
-        std::size_t component_type{static_cast<std::size_t>(component_types[index])};
+        ComponentType cmpt_type{component_types[index]};
+        ComponentOffset cmpt_offset{static_cast<ComponentOffset>(in_chunk_offset)};
+        ComponentArchetypes &cmpt_archetypes{g_component_archetypes[Utils::to_underlying(cmpt_type)]};
 
-        g_component_archetype_ids[component_type].emplace_back(archetype_id);
-        g_component_archetype_offsets[component_type].emplace_back(static_cast<ComponentOffset>(in_chunk_offset));
+        archetype_cmpts.components.emplace_back(cmpt_type, cmpt_offset);
+        cmpt_archetypes.archetype_ids.emplace_back(archetype_id);
+        cmpt_archetypes.component_offsets.emplace_back(cmpt_offset);
 
         std::size_t component_size{component_sizes[index]};
         in_chunk_offset += component_size * archetype.entity_count_per_chunk;

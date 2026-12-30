@@ -21,5 +21,5 @@ struct PathFollower
     bool repeat_path{};
 };
 
-void move_along_path(Transform &transform, PathFollower &path_follower);
+void move_along_path(TransformRef &transform_ref, PathFollower &path_follower);
 } // namespace Age::Core

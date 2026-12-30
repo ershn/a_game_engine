@@ -2,7 +2,6 @@
 #include <span>
 #include <vector>
 
-#include "ecs.hpp"
 #include "lighting.hpp"
 #include "multi_span.hpp"
 #include "opengl/opengl_api.hpp"
@@ -16,6 +15,8 @@ namespace
 GLFWwindow *s_window{};
 
 std::vector<DrawCall> s_draw_calls{};
+
+std::vector<DrawCallIndex> s_entity_id_to_dc_index{};
 
 std::vector<std::uint32_t> s_dc_index_in_layer{};
 std::array<std::vector<DrawCallKey>, 64> s_dc_keys_by_layer{};
@@ -65,24 +66,6 @@ DrawQueue get_draw_queue(DrawCallSortKey sort_key)
     return DrawQueue::from(draw_queue);
 }
 
-void init_renderer(Renderer &renderer, const Math::Matrix4 *lw_matrix, MaterialId material_id, MeshId mesh_id)
-{
-    s_draw_calls.emplace_back(lw_matrix, material_id, mesh_id);
-    s_dc_index_in_layer.emplace_back(std::numeric_limits<std::uint32_t>::max());
-
-    renderer.draw_call_key = {
-        .sort_key = create_sort_key(material_id, mesh_id),
-        .index = static_cast<DrawCallIndex>(s_draw_calls.size() - 1),
-    };
-
-    add_draw_call_to_layer(renderer.draw_call_key, renderer.layer);
-}
-
-void calc_local_to_world_matrix(const Core::Transform &transform, LocalToWorldMatrix &lw_matrix)
-{
-    lw_matrix.matrix = Core::transform_matrix(transform);
-}
-
 void execute_draw_call(
     DrawCallIndex draw_call_index, const WorldToViewMatrix &wv_matrix, const ProjectionUniformBuffer &projection_buffer
 )
@@ -94,16 +77,13 @@ void execute_draw_call(
     if (is_uniform_block_defined(shader.projection_block))
         bind_uniform_buffer_range(shader.shader_program, shader.projection_block, projection_buffer.buffer_range_id);
 
-    if (draw_call.lw_matrix != nullptr)
-    {
-        Math::Matrix4 lv_matrix{wv_matrix.matrix * *draw_call.lw_matrix};
-        OGL::set_uniform(shader.lv_matrix, lv_matrix);
+    Math::Matrix4 lv_matrix{wv_matrix.matrix * *draw_call.lw_matrix};
+    OGL::set_uniform(shader.lv_matrix, lv_matrix);
 
-        if (shader.lv_normal_matrix != -1)
-        {
-            Math::Matrix3 lv_normal_matrix{Math::transpose(Math::inverse(Math::Matrix3{lv_matrix}))};
-            OGL::set_uniform(shader.lv_normal_matrix, lv_normal_matrix);
-        }
+    if (shader.lv_normal_matrix != -1)
+    {
+        Math::Matrix3 lv_normal_matrix{Math::transpose(Math::inverse(Math::Matrix3{lv_matrix}))};
+        OGL::set_uniform(shader.lv_normal_matrix, lv_normal_matrix);
     }
 
     MeshDrawCommands mesh_draw_commands{get_mesh_draw_commands(draw_call.mesh_id)};
@@ -134,6 +114,8 @@ void init_rendering_system(GLFWwindow *window)
 
     s_draw_calls.reserve(2048);
 
+    s_entity_id_to_dc_index.reserve(1ULL << 14);
+
     init_framebuffer_system(window);
     init_viewport_system();
     init_mesh_system();
@@ -145,16 +127,35 @@ void init_rendering_system(GLFWwindow *window)
     glfwSwapInterval(1);
 }
 
-void init_renderer(Core::EntityId entity_id, unsigned int options)
+void init_renderer(
+    Core::EntityId entity_id,
+    Renderer &renderer,
+    const Core::TransformRef &transform_ref,
+    const MeshRef &mesh,
+    const MaterialRef &material
+)
 {
-    auto [renderer, material, mesh] =
-        Core::get_entity_components<Renderer, const MaterialRef, const MeshRef>(entity_id);
+    s_draw_calls.emplace_back(&transform_ref.local_to_world_matrix(), material.material_id, mesh.mesh_id);
+    DrawCallIndex draw_call_index{static_cast<DrawCallIndex>(s_draw_calls.size() - 1)};
 
-    const Math::Matrix4 *lw_matrix{};
-    if (options & WITH_LW_MATRIX)
-        lw_matrix = &Core::get_entity_component<const LocalToWorldMatrix>(entity_id).matrix;
+    if (entity_id - 1 >= s_entity_id_to_dc_index.size())
+        s_entity_id_to_dc_index.resize(entity_id);
+    s_entity_id_to_dc_index[entity_id - 1] = draw_call_index;
 
-    init_renderer(renderer, lw_matrix, material.material_id, mesh.mesh_id);
+    s_dc_index_in_layer.emplace_back(std::numeric_limits<std::uint32_t>::max());
+
+    renderer.draw_call_key = {
+        .sort_key = create_sort_key(material.material_id, mesh.mesh_id),
+        .index = draw_call_index,
+    };
+
+    add_draw_call_to_layer(renderer.draw_call_key, renderer.layer);
+}
+
+void update_renderer_transform(Core::EntityId entity_id, const Core::TransformRef &transform_ref)
+{
+    DrawCall &draw_call{s_draw_calls[s_entity_id_to_dc_index[entity_id - 1]]};
+    draw_call.lw_matrix = &transform_ref.local_to_world_matrix();
 }
 
 void enable_renderer(Renderer &renderer)
@@ -209,8 +210,8 @@ void sort_draw_calls(std::vector<DrawCallKey> &draw_call_keys)
     });
 }
 
-template <>
-std::vector<DrawCallKey>::const_iterator execute_draw_calls<Core::Less>(
+std::vector<DrawCallKey>::const_iterator execute_draw_calls(
+    Core::Less,
     DrawQueue max_draw_queue,
     std::vector<DrawCallKey>::const_iterator dc_key_it,
     std::vector<DrawCallKey>::const_iterator dc_key_end,
@@ -224,8 +225,8 @@ std::vector<DrawCallKey>::const_iterator execute_draw_calls<Core::Less>(
     return dc_key_it;
 }
 
-template <>
-std::vector<DrawCallKey>::const_iterator execute_draw_calls<Core::LessOrEqual>(
+std::vector<DrawCallKey>::const_iterator execute_draw_calls(
+    Core::LessOrEqual,
     DrawQueue max_draw_queue,
     std::vector<DrawCallKey>::const_iterator dc_key_it,
     std::vector<DrawCallKey>::const_iterator dc_key_end,
@@ -251,7 +252,7 @@ std::vector<DrawCallKey>::const_iterator execute_draw_calls<Core::LessOrEqual>(
 
 void prepare_rendering()
 {
-    Core::process_components(calc_local_to_world_matrix);
+    Core::update_dirty_transforms();
 }
 
 void default_render()
@@ -276,7 +277,9 @@ void default_render()
 
             auto dc_key_it = draw_call_keys.cbegin();
             auto dc_key_end = draw_call_keys.cend();
-            execute_draw_calls<Core::LessOrEqual>(DrawQueue::max, dc_key_it, dc_key_end, wv_matrix, projection_buffer);
+            execute_draw_calls(
+                Core::LessOrEqual{}, DrawQueue::max, dc_key_it, dc_key_end, wv_matrix, projection_buffer
+            );
         }
     });
 }

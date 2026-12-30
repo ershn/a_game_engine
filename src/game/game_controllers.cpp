@@ -14,7 +14,7 @@ void control_game_via_keyboard(const GameKeyboardController &)
         Core::request_exit();
 }
 
-void control_transform_via_keyboard(TransformKeyboardController &controller, Core::Transform &transform)
+void control_transform_via_keyboard(TransformKeyboardController &controller, Core::TransformRef &transform_ref)
 {
     using namespace Math;
     using Controller = TransformKeyboardController;
@@ -22,6 +22,7 @@ void control_transform_via_keyboard(TransformKeyboardController &controller, Cor
     if (Input::is_key_pressed(GLFW_KEY_F, controller.pressed_keys))
         controller.mode = static_cast<Controller::Mode>((controller.mode + 1U) % Controller::LAST_VALUE);
 
+    Core::Transform &transform{transform_ref.transform()};
     switch (controller.mode)
     {
     case Controller::TRANSLATION:
@@ -38,25 +39,21 @@ void control_transform_via_keyboard(TransformKeyboardController &controller, Cor
         if (Input::is_key_down(GLFW_KEY_Q))
             transform.position += down<Vector3> * controller.translation_speed;
         break;
-    case Controller::ORIENTATION:
+    case Controller::ROTATION:
         if (Input::is_key_down(GLFW_KEY_W))
-            transform.orientation =
-                axis_angle_quaternion(right<Vector3>, -controller.rotation_speed) * transform.orientation;
+            transform.rotation = axis_angle_quaternion(right<Vector3>, -controller.rotation_speed) * transform.rotation;
         if (Input::is_key_down(GLFW_KEY_S))
-            transform.orientation =
-                axis_angle_quaternion(right<Vector3>, controller.rotation_speed) * transform.orientation;
+            transform.rotation = axis_angle_quaternion(right<Vector3>, controller.rotation_speed) * transform.rotation;
         if (Input::is_key_down(GLFW_KEY_A))
-            transform.orientation =
-                axis_angle_quaternion(up<Vector3>, -controller.rotation_speed) * transform.orientation;
+            transform.rotation = axis_angle_quaternion(up<Vector3>, -controller.rotation_speed) * transform.rotation;
         if (Input::is_key_down(GLFW_KEY_D))
-            transform.orientation =
-                axis_angle_quaternion(up<Vector3>, controller.rotation_speed) * transform.orientation;
+            transform.rotation = axis_angle_quaternion(up<Vector3>, controller.rotation_speed) * transform.rotation;
         if (Input::is_key_down(GLFW_KEY_E))
-            transform.orientation =
-                axis_angle_quaternion(backward<Vector3>, controller.rotation_speed) * transform.orientation;
+            transform.rotation =
+                axis_angle_quaternion(backward<Vector3>, controller.rotation_speed) * transform.rotation;
         if (Input::is_key_down(GLFW_KEY_Q))
-            transform.orientation =
-                axis_angle_quaternion(backward<Vector3>, -controller.rotation_speed) * transform.orientation;
+            transform.rotation =
+                axis_angle_quaternion(backward<Vector3>, -controller.rotation_speed) * transform.rotation;
         break;
     case Controller::SCALING:
         if (Input::is_key_down(GLFW_KEY_W))

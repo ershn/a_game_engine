@@ -52,6 +52,7 @@ struct Shader
         RenderPipelineState render_state = {},
         DrawQueue draw_queue = {}
     );
+    virtual ~Shader() = default;
 };
 
 template <std::derived_from<Shader> TShader>

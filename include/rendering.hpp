@@ -10,16 +10,10 @@
 #include "material.hpp"
 #include "matrix.hpp"
 #include "mesh.hpp"
+#include "transform.hpp"
 
 namespace Age::Gfx
 {
-struct LocalToWorldMatrix
-{
-    static constexpr auto TYPE{Core::ComponentType::LOCAL_TO_WORLD_MATRIX};
-
-    Math::Matrix4 matrix{};
-};
-
 struct DrawCall
 {
     const Math::Matrix4 *lw_matrix{};
@@ -45,11 +39,37 @@ struct Renderer
     bool enabled{true};
 };
 
+template <typename T>
+concept IsRenderable = requires(T t) {
+    Utils::get_ref<Renderer>(t);
+    Utils::get_const_ref<Core::TransformRef>(t);
+    Utils::get_const_ref<MeshRef>(t);
+    Utils::get_const_ref<MaterialRef>(t);
+};
+
 void init_rendering_system(GLFWwindow *window);
 
-inline constexpr unsigned int WITH_LW_MATRIX{0b1};
+void init_renderer(
+    Core::EntityId entity_id,
+    Renderer &renderer,
+    const Core::TransformRef &transform_ref,
+    const MeshRef &mesh,
+    const MaterialRef &material
+);
 
-void init_renderer(Core::EntityId entity_id, unsigned int options = 0);
+template <IsRenderable T>
+void init_renderer(Core::EntityId entity_id, const T &components)
+{
+    init_renderer(
+        entity_id,
+        Utils::get_ref<Renderer>(components),
+        Utils::get_const_ref<Core::TransformRef>(components),
+        Utils::get_const_ref<MeshRef>(components),
+        Utils::get_const_ref<MaterialRef>(components)
+    );
+}
+
+void update_renderer_transform(Core::EntityId entity_id, const Core::TransformRef &transform_ref);
 
 void enable_renderer(Renderer &renderer);
 void disable_renderer(Renderer &renderer);
@@ -60,17 +80,8 @@ void update_lighting(const WorldToViewMatrix &wv_matrix);
 std::vector<DrawCallKey> &get_layer_draw_calls(Layer layer);
 void sort_draw_calls(std::vector<DrawCallKey> &draw_call_keys);
 
-template <typename TDrawQueueCmp>
 std::vector<DrawCallKey>::const_iterator execute_draw_calls(
-    DrawQueue max_draw_queue,
-    std::vector<DrawCallKey>::const_iterator dc_key_it,
-    std::vector<DrawCallKey>::const_iterator dc_key_end,
-    const WorldToViewMatrix &wv_matrix,
-    const ProjectionUniformBuffer &projection_buffer
-) = delete;
-
-template <>
-std::vector<DrawCallKey>::const_iterator execute_draw_calls<Core::Less>(
+    Core::Less,
     DrawQueue max_draw_queue,
     std::vector<DrawCallKey>::const_iterator dc_key_it,
     std::vector<DrawCallKey>::const_iterator dc_key_end,
@@ -78,8 +89,8 @@ std::vector<DrawCallKey>::const_iterator execute_draw_calls<Core::Less>(
     const ProjectionUniformBuffer &projection_buffer
 );
 
-template <>
-std::vector<DrawCallKey>::const_iterator execute_draw_calls<Core::LessOrEqual>(
+std::vector<DrawCallKey>::const_iterator execute_draw_calls(
+    Core::LessOrEqual,
     DrawQueue max_draw_queue,
     std::vector<DrawCallKey>::const_iterator dc_key_it,
     std::vector<DrawCallKey>::const_iterator dc_key_end,

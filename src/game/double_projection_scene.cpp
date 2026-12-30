@@ -100,7 +100,7 @@ void DoubleProjectionScene::init()
 {
     Gfx::MeshId next_mesh_id{Gfx::USER_MESH_START_ID};
 
-    auto [unlit_shader_id, _1] = Gfx::create_shader<Gfx::UnlitShader>(
+    auto [unlit_shader_id, _] = Gfx::create_shader<Gfx::UnlitShader>(
         {{Gfx::OGL::ShaderType::VERTEX, "shaders/unlit.vert"}, {Gfx::OGL::ShaderType::FRAGMENT, "shaders/unlit.frag"}}
     );
 
@@ -131,7 +131,7 @@ void DoubleProjectionScene::init()
 
         auto projection_buffer = Gfx::create_uniform_buffer<Gfx::ProjectionBlock>();
 
-        left_camera_id = Core::create_entity(
+        auto [id, _] = Core::create_entity(
             camera,
             Gfx::WorldToViewMatrix{.matrix{1.0f}},
             Gfx::ViewToClipMatrix{
@@ -149,6 +149,7 @@ void DoubleProjectionScene::init()
             SphericalCameraViewMatrixUpdater{},
             GameKeyboardController{}
         );
+        left_camera_id = id;
     }
 
     // Right camera
@@ -182,7 +183,7 @@ void DoubleProjectionScene::init()
 
     // Light settings
     {
-        auto light_settings_id = Core::create_entity(
+        auto [light_settings_id, _] = Core::create_entity(
             Gfx::LightSettings{
                 .ambient_light_intensity{0.2f, 0.2f, 0.2f, 1.0f},
                 .light_attenuation{1.0f / (25.0f * 25.0f)},
@@ -190,7 +191,7 @@ void DoubleProjectionScene::init()
             }
         );
 
-        auto directional_light_id = Core::create_entity(
+        auto [directional_light_id, _2] = Core::create_entity(
             Core::Transform{.position{Math::normalize(Math::Vector3{1.0f, 1.0f, -1.0f})}},
             Gfx::DirectionalLight{.light_intensity{0.8f, 0.8f, 0.8f, 1.0f}}
         );
@@ -215,15 +216,11 @@ void DoubleProjectionScene::init()
         material.texture_id = checkerboard_texture_id;
         material.sampler_id = linear_sampler_id;
 
-        auto id = Core::create_entity(
-            Core::Transform{},
-            Gfx::LocalToWorldMatrix{},
-            Gfx::MaterialRef{material_id},
-            Gfx::MeshRef{Gfx::CUBE_MESH_ID},
-            Gfx::Renderer{}
+        auto [id, cmpts] = Core::create_entity(
+            Core::Transform{}, Gfx::MaterialRef{material_id}, Gfx::MeshRef{Gfx::CUBE_MESH_ID}, Gfx::Renderer{}
         );
 
-        Gfx::init_renderer(id, Gfx::WITH_LW_MATRIX);
+        Gfx::init_renderer(id, cmpts);
     }
 
     Core::process_components(Gfx::calc_spherical_camera_view_matrix);
